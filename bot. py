@@ -1,8 +1,10 @@
+
 import os
 import logging
+from flask import Flask, request
 from telegram import Update
 from telegram.ext import (
-    ApplicationBuilder,
+    Application,
     CommandHandler,
     MessageHandler,
     ContextTypes,
@@ -10,7 +12,12 @@ from telegram.ext import (
 )
 
 logging.basicConfig(level=logging.INFO)
-TOKEN = os.getenv("BOT_TOKEN")
+
+TOKEN = os.environ.get("BOT_TOKEN")
+RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL")
+
+app = Flask(__name__)
+telegram_app = Application.builder().token(TOKEN).build()
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -33,17 +40,29 @@ async def search_music(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Music search service will be connected soon."
     )
 
-def main():
-    if not TOKEN:
-        raise ValueError("BOT_TOKEN is missing!")
+telegram_app.add_handler(CommandHandler("start", start))
+telegram_app.add_handler(CommandHandler("help", help_command))
+telegram_app.add_handler(
+    MessageHandler(filters.TEXT & ~filters.COMMAND, search_music)
+)
 
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_command))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, search_music))
+@app.route("/", methods=["GET"])
+def home():
+    return "ZERIHUN MUSIC FINDER BOT is running!"
 
-    print("ZERIHUN MUSIC FINDER BOT Started!")
-    app.run_polling()
+@app.route("/webhook", methods=["POST"])
+async def webhook():
+    data = request.get_json(force=True)
+    update = Update.de_json(data, telegram_app.bot)
+    await telegram_app.process_update(update)
+    return "OK", 200
 
-if __name__ == "__main__":
-    main()
+@app.before_request
+async def initialize():
+    if not getattr(app, "bot_initialized", False):
+        await telegram_app.initialize()
+        await telegram_app.start()
+        await telegram_app.bot.set_webhook(
+            f"{RENDER_URL}/webhook"
+        )
+        app.bot_initialized = True
